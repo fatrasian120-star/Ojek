@@ -1,48 +1,58 @@
 name: render
 on:
-  workflow_dispatch:
-env:
-  TOTAL: 2867
+  workflow_dispatch: {}
+
 jobs:
   frames:
     runs-on: ubuntu-latest
+    timeout-minutes: 90
     strategy:
       fail-fast: false
       matrix:
-        shard: [0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19]
+        part: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9]
     steps:
       - uses: actions/checkout@v4
-      - run: unzip -q -o ojek-short-repo.zip
+      - run: unzip -q proyek.zip
       - uses: actions/setup-node@v4
         with:
           node-version: 22
       - run: npm install
       - run: npx playwright install --with-deps chromium
-      - run: RESUME=1 node render.mjs frames "${{ matrix.shard }}-$((TOTAL-1))" 20 0.95
+      - name: Render
+        run: |
+          TOTAL=$(cat total_frames.txt)
+          PER=$(( (TOTAL + 9) / 10 ))
+          A=$(( ${{ matrix.part }} * PER ))
+          B=$(( A + PER - 1 ))
+          if [ $B -gt $(( TOTAL - 1 )) ]; then B=$(( TOTAL - 1 )); fi
+          if [ $A -gt $B ]; then mkdir -p frames; echo "bagian kosong"; exit 0; fi
+          for try in 1 2 3 4; do
+            RESUME=1 node render.mjs frames "$A-$B" && break
+            echo "render retry $try"
+          done
+          test $(ls frames/f*.jpg | wc -l) -eq $(( B - A + 1 ))
       - uses: actions/upload-artifact@v4
         with:
-          name: frames-${{ matrix.shard }}
+          name: frames-${{ matrix.part }}
           path: frames
-          retention-days: 3
-  finish:
+          retention-days: 1
+          if-no-files-found: ignore
+
+  video:
     needs: frames
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - run: unzip -q -o ojek-short-repo.zip
+      - run: unzip -q proyek.zip
       - uses: actions/download-artifact@v4
         with:
           pattern: frames-*
-          merge-multiple: true
           path: frames
-      - run: pip install numpy
-      - run: |
-          test "$(ls frames | wc -l)" -eq "$TOTAL" || { echo "frame count mismatch: $(ls frames | wc -l)"; exit 1; }
-          python3 audio.py
-          python3 mix.py voice.mp3 music.wav sfx.wav
-          mkdir -p out
-          bash finish.sh "Penumpang Ojek yang Tak Pernah Turun"
+          merge-multiple: true
+      - run: sudo apt-get update && sudo apt-get install -y ffmpeg python3-numpy
+      - run: test $(ls frames/f*.jpg | wc -l) -eq $(cat total_frames.txt)
+      - run: python3 audio.py && python3 mix.py && bash finish.sh
       - uses: actions/upload-artifact@v4
         with:
-          name: final-mp4
-          path: out
+          name: video-final
+          path: out/*.mp4
